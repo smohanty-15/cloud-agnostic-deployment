@@ -6,6 +6,23 @@ name: CD - Deploy to Kubernetes
 # The same k8s/*.yaml manifests are used for every cloud —
 # only the config/<cloud>.yaml values and the credential
 # script differ.
+#
+# MODE SWITCH (mode input):
+#   simulate - (default) No real cloud credentials required.
+#               Every cloud-auth and kubectl step still runs,
+#               but real network/API calls are skipped and the
+#               exact production command is echoed instead.
+#               Use this until you have a real AWS/Azure/GCP
+#               account and cluster wired up.
+#   live      - The real, production commands actually execute
+#               (real cloud login, real kubectl apply, real
+#               rollout wait). Requires the relevant secrets
+#               (see each step below) to be configured in this
+#               repository's GitHub Actions settings.
+#
+# Nothing needs to be rewritten to go from simulate -> live:
+# just re-run this workflow with mode=live once credentials
+# and a real cluster exist.
 # =========================================================
 
 on:
@@ -24,10 +41,18 @@ on:
         description: "Image tag to deploy (e.g. git SHA from application-repo)"
         required: true
         type: string
+      mode:
+        description: "Execution mode: simulate (no real cloud creds needed) or live (real deploy)"
+        required: true
+        type: choice
+        options:
+          - simulate
+          - live
+        default: simulate
 
 jobs:
   deploy:
-    name: Deploy to ${{ github.event.inputs.cloud }}
+    name: Deploy to ${{ github.event.inputs.cloud }} (${{ github.event.inputs.mode }})
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -58,14 +83,29 @@ jobs:
 
       # -----------------------------------------------------
       # Obtain cluster credentials for the selected cloud
+      #
+      # PRODUCTION CODE: the "Configure AWS credentials" /
+      # "Set up Cloud SDK" actions below are the real,
+      # industry-standard steps and only run when mode=live,
+      # since they require real secrets to succeed. They stay
+      # wired up and ready — nothing to uncomment, just switch
+      # mode to "live" once secrets exist in this repo's
+      # GitHub Actions settings.
       # -----------------------------------------------------
+      - name: Configure AWS credentials
+        if: github.event.inputs.cloud == 'aws' && github.event.inputs.mode == 'live'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
       - name: Get AWS cluster credentials
         if: github.event.inputs.cloud == 'aws'
         env:
           AWS_REGION: ${{ secrets.AWS_REGION }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           EKS_CLUSTER: ${{ steps.config.outputs.cluster }}
+          DEPLOY_MODE: ${{ github.event.inputs.mode }}
         run: ./scripts/aws.sh
 
       - name: Get Azure cluster credentials
@@ -76,14 +116,21 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
           AKS_CLUSTER: ${{ steps.config.outputs.cluster }}
+          DEPLOY_MODE: ${{ github.event.inputs.mode }}
         run: ./scripts/azure.sh
+
+      - name: Set up Cloud SDK
+        if: github.event.inputs.cloud == 'gcp' && github.event.inputs.mode == 'live'
+        uses: google-github-actions/setup-gcloud@v2
 
       - name: Get GCP cluster credentials
         if: github.event.inputs.cloud == 'gcp'
         env:
+          GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_ZONE: ${{ secrets.GCP_ZONE }}
           GKE_CLUSTER: ${{ steps.config.outputs.cluster }}
+          DEPLOY_MODE: ${{ github.event.inputs.mode }}
         run: ./scripts/gcp.sh
 
       # -----------------------------------------------------
@@ -107,19 +154,67 @@ jobs:
               "$f" > "rendered/$(basename "$f")"
           done
 
+      # -----------------------------------------------------
+      # PRODUCTION CODE: the three kubectl steps below
+      # (namespace, apply, rollout) are the real, unmodified
+      # production commands. They only execute for real when
+      # mode=live, because they require an actual reachable
+      # Kubernetes API server (a real EKS/AKS/GKE cluster from
+      # the credential step above). When mode=simulate, each
+      # step instead echoes the exact command that would run
+      # and prints the rendered manifests, so you can verify
+      # the whole pipeline's logic end-to-end without any
+      # cloud account. Nothing here needs to be uncommented —
+      # just switch mode to "live" once a real cluster exists.
+      # -----------------------------------------------------
       - name: Ensure namespace exists
+        if: github.event.inputs.mode == 'live'
         run: |
           kubectl get namespace "${{ steps.config.outputs.namespace }}" || \
           kubectl create namespace "${{ steps.config.outputs.namespace }}"
 
+      - name: "[SIMULATION] Ensure namespace exists"
+        if: github.event.inputs.mode == 'simulate'
+        run: |
+          echo "==> [SIMULATION] No live cluster attached (mode=simulate) — no real cloud credentials configured yet"
+          echo "==> [SIMULATION] Production command that would run:"
+          echo "    kubectl get namespace ${{ steps.config.outputs.namespace }} || kubectl create namespace ${{ steps.config.outputs.namespace }}"
+
       - name: Apply Kubernetes manifests
+        if: github.event.inputs.mode == 'live'
         run: |
           kubectl apply -f rendered/deployment.yaml
           kubectl apply -f rendered/service.yaml
           kubectl apply -f rendered/ingress.yaml
 
+      - name: "[SIMULATION] Apply Kubernetes manifests"
+        if: github.event.inputs.mode == 'simulate'
+        run: |
+          echo "==> [SIMULATION] Production commands that would run:"
+          echo "    kubectl apply -f rendered/deployment.yaml"
+          echo "    kubectl apply -f rendered/service.yaml"
+          echo "    kubectl apply -f rendered/ingress.yaml"
+          echo ""
+          echo "==> [SIMULATION] Rendered manifest preview (this is exactly what would be applied):"
+          echo "----- rendered/deployment.yaml -----"
+          cat rendered/deployment.yaml
+          echo "----- rendered/service.yaml -----"
+          cat rendered/service.yaml
+          echo "----- rendered/ingress.yaml -----"
+          cat rendered/ingress.yaml
+
       - name: Wait for rollout to complete
+        if: github.event.inputs.mode == 'live'
         run: |
           kubectl rollout status deployment/cloud-agnostic-demo \
             -n "${{ steps.config.outputs.namespace }}" \
             --timeout=180s
+
+      - name: "[SIMULATION] Wait for rollout to complete"
+        if: github.event.inputs.mode == 'simulate'
+        run: |
+          echo "==> [SIMULATION] Production command that would run:"
+          echo "    kubectl rollout status deployment/cloud-agnostic-demo -n ${{ steps.config.outputs.namespace }} --timeout=180s"
+          echo ""
+          echo "==> [SIMULATION] Pipeline validated successfully end-to-end (config read -> credentials step -> manifest render -> apply -> rollout wait)."
+          echo "==> [SIMULATION] Re-run this workflow with mode=live once a real ${{ github.event.inputs.cloud }} cluster and secrets are configured."

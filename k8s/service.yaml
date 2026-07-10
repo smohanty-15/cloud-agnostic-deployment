@@ -1,0 +1,23 @@
+# =========================================================
+# Kubernetes Service
+# Exposes the Deployment inside the cluster on a stable
+# ClusterIP. External access is handled by the Ingress
+# resource, whose ingressClass varies per cloud (see
+# config/*.yaml and ingress.yaml).
+# =========================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloud-agnostic-demo
+  namespace: __NAMESPACE__
+  labels:
+    app: cloud-agnostic-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: cloud-agnostic-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

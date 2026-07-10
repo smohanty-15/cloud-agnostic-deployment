@@ -1,0 +1,30 @@
+# =========================================================
+# Kubernetes Ingress
+# The ingressClassName is the primary cloud-specific knob
+# here (e.g. "alb" on AWS, "azure-application-gateway" on
+# Azure, "gce" on GCP). It is substituted at deploy time
+# from config/<cloud>.yaml.
+# =========================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cloud-agnostic-demo
+  namespace: __NAMESPACE__
+  annotations:
+    # Cloud-specific annotations can be layered on here if needed
+    # (e.g. AWS ALB target-type, GCP static IP name, Azure SSL
+    # redirect). Left generic for this proof of concept.
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: __INGRESS_CLASS__
+  rules:
+    - host: __HOSTNAME__
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cloud-agnostic-demo
+                port:
+                  number: 80

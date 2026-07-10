@@ -1,0 +1,13 @@
+# =========================================================
+# GCP deployment configuration
+# Consumed by the CD pipeline (deploy.yml) and scripts/gcp.sh
+# to parameterize the generic Kubernetes manifests in k8s/.
+# =========================================================
+cloud: gcp
+cluster: cloud-agnostic-demo-gke
+namespace: cloud-agnostic-demo
+registry: gar
+imageRepository: <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT_ID>/cloud-agnostic-demo/app
+ingressClass: gce
+hostname: demo.gcp.example.com
+zone: us-central1-a

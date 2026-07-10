@@ -1,0 +1,13 @@
+# =========================================================
+# AWS deployment configuration
+# Consumed by the CD pipeline (deploy.yml) and scripts/aws.sh
+# to parameterize the generic Kubernetes manifests in k8s/.
+# =========================================================
+cloud: aws
+cluster: cloud-agnostic-demo-eks
+namespace: cloud-agnostic-demo
+registry: ecr
+imageRepository: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/cloud-agnostic-demo
+ingressClass: alb
+hostname: demo.aws.example.com
+region: us-east-1

@@ -1,0 +1,39 @@
+# =========================================================
+# Rendered/generated manifests produced by the CD pipeline
+# (sed-templated output — should never be committed)
+# =========================================================
+rendered/
+*.rendered.yaml
+
+# =========================================================
+# Kubeconfig / cloud credentials
+# (fetched at deploy time by scripts/*.sh — never commit)
+# =========================================================
+kubeconfig
+kubeconfig.*
+.kube/
+*.kubeconfig
+
+# =========================================================
+# Environment / secrets
+# =========================================================
+.env
+.env.*
+*.pem
+*.key
+*.json
+!config/*.json
+
+# =========================================================
+# Editor / OS
+# =========================================================
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# =========================================================
+# Misc
+# =========================================================
+*.log

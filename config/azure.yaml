@@ -1,0 +1,13 @@
+# =========================================================
+# Azure deployment configuration
+# Consumed by the CD pipeline (deploy.yml) and scripts/azure.sh
+# to parameterize the generic Kubernetes manifests in k8s/.
+# =========================================================
+cloud: azure
+cluster: cloud-agnostic-demo-aks
+namespace: cloud-agnostic-demo
+registry: acr
+imageRepository: <AZURE_REGISTRY_NAME>.azurecr.io/cloud-agnostic-demo
+ingressClass: azure-application-gateway
+hostname: demo.azure.example.com
+resourceGroup: cloud-agnostic-demo-rg

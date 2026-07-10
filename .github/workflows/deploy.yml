@@ -1,0 +1,125 @@
+name: CD - Deploy to Kubernetes
+
+# =========================================================
+# This workflow deploys the application to Kubernetes on the
+# cloud provider selected at run-time via workflow_dispatch.
+# The same k8s/*.yaml manifests are used for every cloud —
+# only the config/<cloud>.yaml values and the credential
+# script differ.
+# =========================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: "Target cloud provider"
+        required: true
+        type: choice
+        options:
+          - aws
+          - azure
+          - gcp
+        default: aws
+      image_tag:
+        description: "Image tag to deploy (e.g. git SHA from application-repo)"
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy to ${{ github.event.inputs.cloud }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install yq (YAML processor)
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Make scripts executable
+        run: chmod +x scripts/*.sh
+
+      - name: Read cloud config
+        id: config
+        run: |
+          CLOUD="${{ github.event.inputs.cloud }}"
+          CONFIG_FILE="config/${CLOUD}.yaml"
+
+          echo "cluster=$(yq '.cluster' "$CONFIG_FILE")" >> "$GITHUB_OUTPUT"
+          echo "namespace=$(yq '.namespace' "$CONFIG_FILE")" >> "$GITHUB_OUTPUT"
+          echo "image_repository=$(yq '.imageRepository' "$CONFIG_FILE")" >> "$GITHUB_OUTPUT"
+          echo "ingress_class=$(yq '.ingressClass' "$CONFIG_FILE")" >> "$GITHUB_OUTPUT"
+          echo "hostname=$(yq '.hostname' "$CONFIG_FILE")" >> "$GITHUB_OUTPUT"
+
+      # -----------------------------------------------------
+      # Obtain cluster credentials for the selected cloud
+      # -----------------------------------------------------
+      - name: Get AWS cluster credentials
+        if: github.event.inputs.cloud == 'aws'
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          EKS_CLUSTER: ${{ steps.config.outputs.cluster }}
+        run: ./scripts/aws.sh
+
+      - name: Get Azure cluster credentials
+        if: github.event.inputs.cloud == 'azure'
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
+          AKS_CLUSTER: ${{ steps.config.outputs.cluster }}
+        run: ./scripts/azure.sh
+
+      - name: Get GCP cluster credentials
+        if: github.event.inputs.cloud == 'gcp'
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_ZONE: ${{ secrets.GCP_ZONE }}
+          GKE_CLUSTER: ${{ steps.config.outputs.cluster }}
+        run: ./scripts/gcp.sh
+
+      # -----------------------------------------------------
+      # Render manifests: substitute placeholders with values
+      # from the selected cloud's config file
+      # -----------------------------------------------------
+      - name: Render Kubernetes manifests
+        run: |
+          mkdir -p rendered
+          IMAGE="${{ steps.config.outputs.image_repository }}:${{ github.event.inputs.image_tag }}"
+          NAMESPACE="${{ steps.config.outputs.namespace }}"
+          INGRESS_CLASS="${{ steps.config.outputs.ingress_class }}"
+          HOSTNAME="${{ steps.config.outputs.hostname }}"
+
+          for f in k8s/deployment.yaml k8s/service.yaml k8s/ingress.yaml; do
+            sed \
+              -e "s#IMAGE_PLACEHOLDER#${IMAGE}#g" \
+              -e "s#__NAMESPACE__#${NAMESPACE}#g" \
+              -e "s#__INGRESS_CLASS__#${INGRESS_CLASS}#g" \
+              -e "s#__HOSTNAME__#${HOSTNAME}#g" \
+              "$f" > "rendered/$(basename "$f")"
+          done
+
+      - name: Ensure namespace exists
+        run: |
+          kubectl get namespace "${{ steps.config.outputs.namespace }}" || \
+          kubectl create namespace "${{ steps.config.outputs.namespace }}"
+
+      - name: Apply Kubernetes manifests
+        run: |
+          kubectl apply -f rendered/deployment.yaml
+          kubectl apply -f rendered/service.yaml
+          kubectl apply -f rendered/ingress.yaml
+
+      - name: Wait for rollout to complete
+        run: |
+          kubectl rollout status deployment/cloud-agnostic-demo \
+            -n "${{ steps.config.outputs.namespace }}" \
+            --timeout=180s
